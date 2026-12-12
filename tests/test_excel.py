@@ -102,3 +102,40 @@ def test_export_explains_missing_optional_dependency(monkeypatch):
     assert totals([])["amount"] == 0
     with pytest.raises(ImportError, match=r"pip install interior-boq\[excel\]"):
         to_xlsx([])
+
+
+@pytest.mark.parametrize("rate, quantity, displayed_format", [
+    (0.125, 1000, "#,##0.00#"),
+    (1.25e-13, 10**15, "0.##############E+00"),
+])
+def test_numeric_rates_display_their_precision(load_xlsx, rate, quantity, displayed_format):
+    line = dict(LINES[0], qty=quantity, rate=rate)
+    workbook = load_xlsx(BytesIO(to_xlsx([line])))
+    rate_cell, amount_cell = workbook["Lines"]["F5"], workbook["Lines"]["G5"]
+    assert (rate_cell.value, rate_cell.data_type, rate_cell.number_format) == (
+        rate, "n", displayed_format,
+    )
+    assert (amount_cell.value, amount_cell.data_type, amount_cell.number_format) == (125, "n", "#,##0.00")
+    workbook.close()
+
+
+def test_cell_limit_preserves_distinct_ids_and_full_description(load_xlsx):
+    prefix = "0" * 32766
+    ids = [prefix + "A", prefix + "B"]
+    description = "d" * 32767
+    lines = [dict(LINES[0], id=line_id, name=description) for line_id in ids]
+    workbook = load_xlsx(BytesIO(to_xlsx(lines)))
+    sheet = workbook["Lines"]
+    assert [sheet["A5"].value, sheet["A6"].value] == ids
+    assert sheet["B5"].value == description
+    assert sheet["A5"].data_type == sheet["B5"].data_type == "s"
+    workbook.close()
+
+
+@pytest.mark.usefixtures("load_xlsx")
+@pytest.mark.parametrize("field, coordinate", [("id", "A5"), ("name", "B5"), ("room", "B4")])
+def test_overlong_cell_text_raises_before_truncation(field, coordinate):
+    prefix = "x" * 32767
+    lines = [dict(LINES[0], **{field: prefix + "A"}), dict(LINES[0], **{field: prefix + "B"})]
+    with pytest.raises(ValueError, match=rf"Lines!{coordinate}.*32,767"):
+        to_xlsx(lines)

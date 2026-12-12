@@ -55,7 +55,8 @@ The Lines sheet groups every line by room and marks unselected options, client p
 and pending lines separately from supplier subtotals. The Summary sheet uses `totals()`.
 The supplier total rounds once, while room and category subtotals round as each line is added.
 Their displayed sums can differ. Monetary values are in INR. Regenerate the workbook after
-changing the input lines or choices.
+changing the input lines or choices. Unit rates can display more than two decimal places.
+Text exceeding Excel's 32,767-character cell limit raises a `ValueError` identifying the cell.
 
 ## Roadmap
 

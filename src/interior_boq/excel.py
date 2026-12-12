@@ -1,9 +1,13 @@
 """Export a BOQ snapshot without making Excel support a core dependency."""
 
+from decimal import Decimal
 from io import BytesIO
 from typing import List, Optional
 
 from .boq import Choices, amounts, counted, is_supplier_line, totals
+
+
+_MAX_CELL_TEXT_LENGTH = 32_767
 
 
 def to_xlsx(lines: List[dict], choices: Optional[Choices] = None) -> bytes:
@@ -53,7 +57,7 @@ def to_xlsx(lines: List[dict], choices: Optional[Choices] = None) -> bytes:
     workbook = Workbook()
     schedule = workbook.active
     schedule.title = "Lines"
-    _write_sheet(schedule, rows, [14, 44, 18, 11, 12, 16, 16, 22, 11, 21], "C4")
+    _write_sheet(schedule, rows, [14, 44, 18, 11, 12, 23, 16, 22, 11, 21], "C4")
 
     summary_rows = [
         ("title", ["BOQ summary"]),
@@ -78,6 +82,14 @@ def to_xlsx(lines: List[dict], choices: Optional[Choices] = None) -> bytes:
         return output.getvalue()
 
 
+def _rate_number_format(value):
+    rate = Decimal(str(value))
+    places = max(2, -rate.as_tuple().exponent)
+    if max(1, rate.adjusted() + 1) + places > 15:
+        return "0.##############E+00"
+    return "#,##0.00" + "#" * (places - 2)
+
+
 def _write_sheet(sheet, rows, widths, freeze_panes):
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -94,14 +106,24 @@ def _write_sheet(sheet, rows, widths, freeze_panes):
         sheet.column_dimensions[get_column_letter(column)].width = width
 
     for index, (kind, values) in enumerate(rows, 1):
-        sheet.append(values)
         for column, value in enumerate(values, 1):
-            cell = sheet.cell(index, column)
+            if isinstance(value, str) and len(value) > _MAX_CELL_TEXT_LENGTH:
+                location = f"{sheet.title}!{get_column_letter(column)}{index}"
+                raise ValueError(
+                    f"{location} exceeds Excel's {_MAX_CELL_TEXT_LENGTH:,}-character "
+                    f"text limit ({len(value):,} characters)."
+                )
+            cell = sheet.cell(index, column, value)
             if isinstance(value, str):
                 # Excel must treat imported descriptions and IDs as text, even if they look like formulas.
                 cell.data_type = "s"
             elif isinstance(value, float):
-                cell.number_format = "#,##0.00####" if kind == "line" and column == 5 else "#,##0.00"
+                if kind == "line" and column == 5:
+                    cell.number_format = "#,##0.00####"
+                elif kind == "line" and column == 6:
+                    cell.number_format = _rate_number_format(value)
+                else:
+                    cell.number_format = "#,##0.00"
 
         if kind in styles:
             background, foreground = styles[kind]
